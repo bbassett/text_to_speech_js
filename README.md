@@ -3,7 +3,7 @@ self-hosted [Kokoro](https://github.com/remsky/Kokoro-FastAPI) container and str
 as it is generated. Users sign in with Clerk.
 
 - `src/main.rs`: the whole server: Clerk session check, `/api/tts-stream` (proxies Kokoro's
-  streamed MP3), `/api/url-to-text` (fetch + readability), `/up` healthcheck
+  streamed MP3), `/api/url-to-text` (fetch + readability)
 - `src/index.html`: the page, plain HTML and JS
 - `src/sign-in.html`: Clerk's sign-in and sign-up components
 
@@ -24,17 +24,21 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Deploying
 
-Pushes to `main` build an image to GHCR and deploy it to the server with
-[Kamal](https://kamal-deploy.org) (`.github/workflows/deploy.yml`, `config/deploy.yml`). Kokoro runs
-as a Kamal accessory next to the app; the workflow boots it on the first deploy. It needs about 2 GB
-of RAM and generates roughly 2x faster than real time on 4 CPU cores, shared between all users.
-The site is served at https://voicewhip.com behind Cloudflare.
+The app runs on the VPS in the Caddy + Docker Compose stack from the `hosted/vps` Ansible repo:
+the `voicewhip` and `kokoro` services in `stack/compose.yml`, and the `voicewhip.com` block in
+`stack/Caddyfile`. Caddy terminates HTTPS and gets the certificate itself. The site sits behind
+Cloudflare (SSL mode Full (strict)).
 
-The deploy job needs these in the GitHub repo's `production` environment:
+Pushes to `main` build the image to `ghcr.io/bbassett/text_to_speech_js:latest`, then the deploy
+job joins the WireGuard VPN and runs `docker compose pull voicewhip && docker compose up -d voicewhip`
+on the server (`.github/workflows/deploy.yml`). The GHCR package must be public so the server can
+pull it without logging in.
 
-- Secrets: `WG_CONFIG` (WireGuard config to reach the server), `SSH_PRIVATE_KEY`,
-  `CERTIFICATE_PEM` and `PRIVATE_KEY_PEM` (Cloudflare Origin Certificate for voicewhip.com)
-- Variables: `CLERK_PUBLISHABLE_KEY` (the production `pk_live_...` key)
+Kokoro needs about 2 GB of RAM and generates roughly 2x faster than real time on 4 CPU cores,
+shared between all users.
+
+The deploy job needs these secrets in the GitHub repo's `production` environment:
+`WG_CONFIG` (WireGuard config for the `github-ci` peer in the playbook) and `SSH_PRIVATE_KEY`.
 
 ## Roadmap
 

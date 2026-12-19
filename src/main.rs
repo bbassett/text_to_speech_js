@@ -70,7 +70,6 @@ async fn main() -> Result<(), BoxError> {
     let router = Router::new()
         .route("/sign-in", sign_in.clone())
         .route("/sign-up", sign_in)
-        .route("/up", get(|| async { "OK" })) // Kamal healthcheck
         .merge(protected)
         .with_state(app);
 

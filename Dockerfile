@@ -7,8 +7,6 @@ COPY src src
 RUN cargo build --release
 
 FROM gcr.io/distroless/cc-debian13
-# Kamal only deploys images whose service label matches config/deploy.yml
-LABEL service="text-to-speech"
 COPY --from=build /app/target/release/voicewhip /voicewhip
 EXPOSE 3000
 CMD ["/voicewhip"]
