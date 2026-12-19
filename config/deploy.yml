@@ -11,12 +11,12 @@ ssh:
 proxy:
   host: voicewhip.com
   # Cloudflare proxies this domain (SSL mode "Full (strict)"), so Let's Encrypt can't reach us;
-  # kamal-proxy serves a Cloudflare Origin Certificate instead (stored in Infisical prod).
+  # kamal-proxy serves a Cloudflare Origin Certificate instead (GitHub Actions secrets).
   ssl:
     certificate_pem: CERTIFICATE_PEM
     private_key_pem: PRIVATE_KEY_PEM
   app_port: 3000
-  # Healthcheck uses kamal-proxy's default path, /up (public in src/middleware.ts)
+  # Healthcheck uses kamal-proxy's default path, /up (public in src/main.rs)
 
 registry:
   server: ghcr.io
@@ -29,10 +29,17 @@ builder:
   arch: amd64
 
 env:
+  clear:
+    # The accessory below, reached over Kamal's Docker network
+    KOKORO_URL: http://text-to-speech-kokoro:8880
   secret:
-    - CLERK_SECRET_KEY
-    - NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-    - GOOGLE_CREDENTIALS_JSON
+    - CLERK_PUBLISHABLE_KEY
+
+# Self-hosted Kokoro TTS (CPU build, ~2 GB RAM). The deploy workflow boots it if it isn't running.
+accessories:
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.5.0
+    host: 10.8.0.1
 
 logging:
   options:

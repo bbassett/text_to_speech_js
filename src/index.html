@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Text to Speech</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f9fafb; --card: #fff; --text: #111827; --muted: #6b7280; --border: #d1d5db; --accent: #2563eb; --soft: #e5e7eb; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #111827; --card: #1f2937; --text: #f9fafb; --muted: #9ca3af; --border: #4b5563; --soft: #374151; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 3rem 1rem; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+    main { max-width: 28rem; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
+    h1 { margin: 0; font-size: 1.9rem; }
+    .card { background: var(--card); border-radius: .5rem; padding: 1.5rem; box-shadow: 0 1px 3px #0002; display: grid; gap: 1rem; }
+    label { font-size: .875rem; font-weight: 500; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+    input[type=url], textarea, select { width: 100%; margin-top: .4rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--card); color: inherit; font: inherit; }
+    :disabled { opacity: .5; cursor: not-allowed; }
+    .or { text-align: center; color: var(--muted); }
+    .link { background: none; border: 0; color: #dc2626; font-size: .75rem; cursor: pointer; padding: 0; }
+    .info { padding: .75rem; border: 1px solid #93c5fd; border-radius: .375rem; background: #2563eb14; font-size: .8rem; }
+    .error { padding: .75rem; border: 1px solid #f87171; border-radius: .375rem; background: #dc262622; color: #dc2626; }
+    button.primary, button.ghost, .speeds button, .skip button { border: 0; border-radius: .375rem; padding: .5rem 1rem; font: inherit; font-weight: 500; cursor: pointer; }
+    button.primary { flex: 1; background: var(--accent); color: #fff; }
+    button.ghost { width: 100%; background: var(--card); border: 1px solid var(--border); color: inherit; }
+    .speeds button, .skip button { background: var(--soft); color: inherit; }
+    .speeds button.on { background: var(--accent); color: #fff; }
+    .speeds, .skip { display: flex; gap: .5rem; }
+    .skip button { padding: .4rem; display: flex; }
+    audio { width: 100%; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>Text to Speech</h1><div id="user-button"></div></header>
+  <div class="card">
+    <div class="or">Fill in one field below; filling one disables the other</div>
+
+    <div>
+      <div class="row"><label for="url-input">Enter URL to extract and convert text:</label><button class="link clear" hidden>Clear</button></div>
+      <input id="url-input" type="url" placeholder="https://example.com/article">
+    </div>
+    <div class="or">OR</div>
+    <div>
+      <div class="row"><label for="text-input">Enter text directly:</label><button class="link clear" hidden>Clear</button></div>
+      <textarea id="text-input" rows="4" placeholder="Type your text here..."></textarea>
+    </div>
+
+    <div id="info" class="info" hidden></div>
+
+    <div>
+      <label for="voice-select">Voice:</label>
+      <select id="voice-select">
+        <optgroup label="American English: female">
+          <option value="af_heart">Heart</option><option value="af_bella">Bella</option><option value="af_nicole">Nicole</option>
+          <option value="af_sarah">Sarah</option><option value="af_sky">Sky</option><option value="af_nova">Nova</option>
+        </optgroup>
+        <optgroup label="American English: male">
+          <option value="am_michael">Michael</option><option value="am_adam">Adam</option><option value="am_eric">Eric</option>
+          <option value="am_liam">Liam</option><option value="am_onyx">Onyx</option><option value="am_echo">Echo</option>
+        </optgroup>
+        <optgroup label="British English">
+          <option value="bf_emma">Emma (female)</option><option value="bf_alice">Alice (female)</option><option value="bf_lily">Lily (female)</option>
+          <option value="bm_george">George (male)</option><option value="bm_daniel">Daniel (male)</option><option value="bm_lewis">Lewis (male)</option>
+        </optgroup>
+      </select>
+    </div>
+
+    <div id="error" class="error" role="alert" hidden></div>
+
+    <div class="row">
+      <button id="convert" class="primary" disabled>Convert to Speech</button>
+      <label><input id="auto" type="checkbox"> Auto</label>
+    </div>
+
+    <div id="player" hidden>
+      <audio id="audio" controls></audio>
+      <div class="row" style="margin-top:.75rem">
+        <div class="speeds"><button data-speed="1">1x</button><button data-speed="1.5">1.5x</button><button data-speed="2">2x</button></div>
+        <div class="skip">
+          <button data-skip="-15" title="Back 15 seconds" aria-label="Back 15 seconds">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/><text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="8" font-weight="bold">15</text></svg>
+          </button>
+          <button data-skip="15" title="Forward 15 seconds" aria-label="Forward 15 seconds">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/><text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="8" font-weight="bold">15</text></svg>
+          </button>
+        </div>
+      </div>
+      <button id="download" class="ghost" style="margin-top:.75rem">Download Audio</button>
+    </div>
+  </div>
+</main>
+
+<script>
+  // clerk-js keeps the `__session` cookie fresh, which the server checks on every request
+  const PK = "{{PK}}";
+  const clerkReady = new Promise((resolve) => {
+    const s = document.createElement("script");
+    s.src = `https://${atob(PK.split("_")[2]).slice(0, -1)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
+    s.crossOrigin = "anonymous";
+    s.dataset.clerkPublishableKey = PK;
+    s.onload = async () => {
+      await Clerk.load();
+      Clerk.mountUserButton(document.getElementById("user-button"));
+      resolve(Clerk);
+    };
+    document.head.appendChild(s);
+  });
+
+  const $ = (id) => document.getElementById(id);
+  const urlInput = $("url-input"), textInput = $("text-input"), voice = $("voice-select");
+  const convertBtn = $("convert"), auto = $("auto"), audio = $("audio");
+  let busy = null; // "extract" | "speak" | null
+  let chunks = [];
+  let controller = null;
+  let urlTimer, autoTimer;
+
+  // Preferences survive reloads
+  let speed = parseFloat(localStorage.speed) || 1;
+  auto.checked = localStorage.auto === "true";
+  voice.value = localStorage.voice || "af_heart";
+  voice.onchange = () => (localStorage.voice = voice.value);
+  auto.onchange = () => { localStorage.auto = auto.checked; scheduleAuto(); };
+
+  function render() {
+    const url = urlInput.value.trim(), text = textInput.value.trim();
+    urlInput.disabled = !!text;
+    textInput.disabled = !!url;
+    document.querySelector(".clear").hidden = !urlInput.value;
+    document.querySelectorAll(".clear")[1].hidden = !textInput.value;
+    convertBtn.disabled = (!url && !text) || !!busy;
+    convertBtn.textContent = busy === "speak" ? "Generating Speech..."
+      : busy === "extract" ? "Extracting Text..."
+      : url && !text ? "Extract & Convert to Speech" : "Convert to Speech";
+    document.querySelectorAll("[data-speed]").forEach((b) => b.classList.toggle("on", +b.dataset.speed === speed));
+    $("download").disabled = busy === "speak";
+  }
+
+  function showError(message) {
+    $("error").textContent = message || "";
+    $("error").hidden = !message;
+  }
+
+  async function postJson(path, body, signal) {
+    const clerk = await clerkReady;
+    await clerk.session?.getToken(); // refreshes the cookie if it is about to expire
+    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return res;
+  }
+
+  async function extract() {
+    const url = urlInput.value.trim();
+    if (!url) return;
+    busy = "extract"; showError(null); $("info").hidden = true; render();
+    try {
+      const data = await (await postJson("/api/url-to-text", { url })).json();
+      textInput.value = data.text;
+      $("info").textContent = `Extracted from: ${data.title || "Untitled"} (${data.text.length.toLocaleString()} characters)`;
+      $("info").hidden = false;
+      scheduleAuto();
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      busy = null; render();
+    }
+  }
+
+  async function speak() {
+    if (urlInput.value.trim() && !textInput.value.trim()) return extract();
+    const text = textInput.value;
+    if (!text.trim()) return;
+
+    controller?.abort();
+    controller = new AbortController();
+    busy = "speak"; showError(null); chunks = []; render();
+    try {
+      const res = await postJson("/api/tts-stream", { text, voice: voice.value }, controller.signal);
+      $("player").hidden = false;
+      const streamable = typeof MediaSource !== "undefined" && MediaSource.isTypeSupported("audio/mpeg");
+      await (streamable ? playStreaming(res) : playWhole(res));
+    } catch (e) {
+      if (e.name === "AbortError") return;
+      showError(e.message);
+      $("player").hidden = true;
+    } finally {
+      busy = null; render();
+    }
+  }
+
+  // Starts playback on the first chunk while the rest is still being generated
+  function playStreaming(res) {
+    return new Promise((resolve, reject) => {
+      const media = new MediaSource();
+      URL.revokeObjectURL(audio.src);
+      audio.src = URL.createObjectURL(media);
+      media.addEventListener("sourceopen", async () => {
+        const buffer = media.addSourceBuffer("audio/mpeg");
+        const queue = [];
+        let started = false, onDrained = null;
+        const pump = () => {
+          if (buffer.updating || media.readyState !== "open") return;
+          if (!queue.length) { onDrained?.(); return; }
+          try {
+            buffer.appendBuffer(queue[0]);
+            queue.shift();
+          } catch (e) {
+            // Long audio fills the buffer: drop what has already been played and retry
+            if (e.name === "QuotaExceededError" && audio.currentTime > 1) buffer.remove(0, audio.currentTime - 1);
+            else reject(e);
+          }
+        };
+        buffer.addEventListener("updateend", () => {
+          if (!started) { started = true; audio.playbackRate = speed; audio.play().catch(() => {}); }
+          pump();
+        });
+        try {
+          const reader = res.body.getReader();
+          for (let r; !(r = await reader.read()).done; ) {
+            chunks.push(r.value);
+            queue.push(r.value);
+            pump();
+          }
+          await new Promise((done) => { onDrained = done; pump(); });
+          if (media.readyState === "open") media.endOfStream();
+          resolve();
+        } catch (e) {
+          if (media.readyState === "open") media.endOfStream("network");
+          reject(e);
+        }
+      });
+    });
+  }
+
+  // Fallback for browsers without MediaSource MP3 support (older iOS Safari)
+  async function playWhole(res) {
+    const reader = res.body.getReader();
+    for (let r; !(r = await reader.read()).done; ) chunks.push(r.value);
+    URL.revokeObjectURL(audio.src);
+    audio.src = URL.createObjectURL(new Blob(chunks, { type: "audio/mpeg" }));
+    audio.playbackRate = speed;
+    await audio.play().catch(() => {});
+  }
+
+  function scheduleAuto() {
+    clearTimeout(autoTimer);
+    if (auto.checked && textInput.value.trim() && !busy) autoTimer = setTimeout(speak, 1000);
+  }
+
+  urlInput.oninput = () => {
+    render();
+    clearTimeout(urlTimer);
+    if (urlInput.value.trim() && !textInput.value.trim()) urlTimer = setTimeout(extract, 200);
+  };
+  textInput.oninput = () => { render(); scheduleAuto(); };
+  convertBtn.onclick = speak;
+
+  document.querySelectorAll(".clear").forEach((b) => (b.onclick = () => {
+    controller?.abort();
+    urlInput.value = textInput.value = "";
+    $("info").hidden = $("player").hidden = true;
+    audio.pause();
+    showError(null);
+    render();
+  }));
+
+  document.querySelectorAll("[data-speed]").forEach((b) => (b.onclick = () => {
+    speed = +b.dataset.speed;
+    localStorage.speed = speed;
+    audio.playbackRate = speed;
+    render();
+  }));
+
+  document.querySelectorAll("[data-skip]").forEach((b) => (b.onclick = () => {
+    audio.currentTime = Math.min(Math.max(0, audio.currentTime + +b.dataset.skip), audio.duration || Infinity);
+  }));
+
+  $("download").onclick = () => {
+    if (!chunks.length) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(chunks, { type: "audio/mpeg" }));
+    a.download = "speech.mp3";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  render();
+</script>
+</body>
+</html>

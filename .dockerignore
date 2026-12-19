@@ -1,8 +1,4 @@
-Dockerfile
-.dockerignore
-node_modules
 .git
-.gitignore
-README.md
-.next
+target
 .env*
+*.conf
