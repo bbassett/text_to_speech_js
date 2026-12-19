@@ -10,12 +10,17 @@
   <div id="clerk"></div>
   <script>
     const PK = "{{PK}}";
-    const s = document.createElement("script");
-    s.src = `https://${atob(PK.split("_")[2]).slice(0, -1)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
-    s.crossOrigin = "anonymous";
-    s.dataset.clerkPublishableKey = PK;
-    s.onload = async () => {
-      await Clerk.load();
+    const FAPI = `https://${atob(PK.split("_")[2]).slice(0, -1)}/npm/@clerk`;
+    const script = (src) => new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      Object.assign(s, { src, crossOrigin: "anonymous", onload: resolve, onerror: reject });
+      s.dataset.clerkPublishableKey = PK;
+      document.head.appendChild(s);
+    });
+    // clerk-js 6 ships its components separately, in @clerk/ui
+    const loadClerk = () => Promise.all([script(`${FAPI}/clerk-js@6/dist/clerk.browser.js`), script(`${FAPI}/ui@1/dist/ui.browser.js`)])
+      .then(() => Clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } }));
+    loadClerk().then(async () => {
       if (Clerk.user) {
         // Already signed in, just an expired token: refresh the cookie and go back
         await Clerk.session.getToken();
@@ -25,8 +30,7 @@
       const el = document.getElementById("clerk");
       const opts = { routing: "hash", signInUrl: "/sign-in", signUpUrl: "/sign-up", fallbackRedirectUrl: "/" };
       location.pathname === "/sign-up" ? Clerk.mountSignUp(el, opts) : Clerk.mountSignIn(el, opts);
-    };
-    document.head.appendChild(s);
+    });
   </script>
 </body>
 </html>
