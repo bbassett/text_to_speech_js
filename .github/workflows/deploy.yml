@@ -43,9 +43,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Next.js inlines this into the client bundle at build time. Not secret: it's a repo Actions variable.
-          build-args: |
-            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${{ vars.CLERK_PUBLISHABLE_KEY }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -93,6 +90,11 @@ jobs:
           identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
           project-slug: ${{ vars.INFISICAL_PROJECT_SLUG }}
           env-slug: prod
+
+      # First deploy only: start the Kokoro container if it isn't running yet
+      - run: kamal accessory details kokoro | grep -q ' Up ' || kamal accessory boot kokoro
+        env:
+          KAMAL_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
 
       - run: kamal deploy --skip-push
         env:

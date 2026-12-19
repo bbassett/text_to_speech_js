@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Text to Speech</title>
+  <style>body { display: flex; justify-content: center; padding: 3rem 1rem; margin: 0; font-family: system-ui, sans-serif; }</style>
+</head>
+<body>
+  <div id="clerk"></div>
+  <script>
+    const PK = "{{PK}}";
+    const s = document.createElement("script");
+    s.src = `https://${atob(PK.split("_")[2]).slice(0, -1)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
+    s.crossOrigin = "anonymous";
+    s.dataset.clerkPublishableKey = PK;
+    s.onload = async () => {
+      await Clerk.load();
+      if (Clerk.user) {
+        // Already signed in, just an expired token: refresh the cookie and go back
+        await Clerk.session.getToken();
+        location.replace("/");
+        return;
+      }
+      const el = document.getElementById("clerk");
+      const opts = { routing: "hash", signInUrl: "/sign-in", signUpUrl: "/sign-up", fallbackRedirectUrl: "/" };
+      location.pathname === "/sign-up" ? Clerk.mountSignUp(el, opts) : Clerk.mountSignIn(el, opts);
+    };
+    document.head.appendChild(s);
+  </script>
+</body>
+</html>
