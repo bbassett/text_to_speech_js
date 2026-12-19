@@ -46,28 +46,19 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Kamal pulls the image built above (tagged with the full commit SHA) instead of rebuilding it.
+  # The server's Compose stack (hosted/vps repo) runs this image as the `voicewhip` service;
+  # deploying is pulling the new :latest and restarting that one service.
   deploy:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
-    permissions:
-      contents: read
-      packages: read
-    # Read by .kamal/secrets
-    env:
-      KAMAL_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-      CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
-      CERTIFICATE_PEM: ${{ secrets.CERTIFICATE_PEM }}
-      PRIVATE_KEY_PEM: ${{ secrets.PRIVATE_KEY_PEM }}
+    permissions: {}
     # All repos share one WireGuard key, so deploy one at a time.
     concurrency:
       group: deploy
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
-
       - name: Join VPN
         run: |
           sudo apt-get update -q && sudo apt-get install -yq wireguard-tools
@@ -81,13 +72,6 @@ jobs:
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
 
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.3"
-
-      - run: gem install kamal
-
-      # First deploy only: start the Kokoro container if it isn't running yet
-      - run: kamal accessory details kokoro | grep -q ' Up ' || kamal accessory boot kokoro
-
-      - run: kamal deploy --skip-push
+      # accept-new is safe here: the WireGuard tunnel already authenticated the server by its key.
+      - name: Deploy
+        run: ssh -o StrictHostKeyChecking=accept-new deploy@10.8.0.1 'cd stack && docker compose pull voicewhip && docker compose up -d voicewhip'
