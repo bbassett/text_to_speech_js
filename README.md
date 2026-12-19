@@ -7,32 +7,16 @@ as it is generated. Users sign in with Clerk.
 - `src/index.html`: the page, plain HTML and JS
 - `src/sign-in.html`: Clerk's sign-in and sign-up components
 
-## Secrets
-
-App secrets live in [Infisical](https://infisical.com) (Cloud US), project `voicewhip`, in `dev`
-(local) and `prod` (deploys) environments:
-
-```
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY   # Clerk dashboard -> API keys (old name kept; not actually secret)
-CERTIFICATE_PEM                     # prod only: Cloudflare Origin Certificate for voicewhip.com
-PRIVATE_KEY_PEM                     # prod only
-```
-
-The server verifies Clerk session tokens against Clerk's public keys, which it fetches at boot,
-so it needs no Clerk secret key. There are no TTS credentials at all.
-
-One-time local setup:
-
-```bash
-brew install infisical/get-cli/infisical
-infisical login
-```
-
 ## Getting started
+
+The app needs only a Clerk publishable key: use the development instance's `pk_test_...` from
+the Clerk dashboard (API keys). It isn't secret; it is sent to every browser. The server checks
+Clerk session tokens against Clerk's public keys, fetched at boot, so it needs no Clerk secret
+key, and there are no TTS credentials at all.
 
 ```bash
 docker run -d --name kokoro -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:v0.5.0
-infisical run --env=dev -- sh -c 'CLERK_PUBLISHABLE_KEY=$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY cargo run'
+CLERK_PUBLISHABLE_KEY=pk_test_... cargo run
 cargo test
 ```
 
@@ -46,11 +30,11 @@ as a Kamal accessory next to the app; the workflow boots it on the first deploy.
 of RAM and generates roughly 2x faster than real time on 4 CPU cores, shared between all users.
 The site is served at https://voicewhip.com behind Cloudflare.
 
-The workflow needs these on the GitHub repo:
+The deploy job needs these in the GitHub repo's `production` environment:
 
-- Secrets: `WG_CONFIG` (WireGuard config to reach the server), `SSH_PRIVATE_KEY`
-- Variables: `INFISICAL_IDENTITY_ID`, `INFISICAL_PROJECT_SLUG`
-- A `production` environment
+- Secrets: `WG_CONFIG` (WireGuard config to reach the server), `SSH_PRIVATE_KEY`,
+  `CERTIFICATE_PEM` and `PRIVATE_KEY_PEM` (Cloudflare Origin Certificate for voicewhip.com)
+- Variables: `CLERK_PUBLISHABLE_KEY` (the production `pk_live_...` key)
 
 ## Roadmap
 

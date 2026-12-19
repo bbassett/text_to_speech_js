@@ -55,7 +55,12 @@ jobs:
     permissions:
       contents: read
       packages: read
-      id-token: write # lets the Infisical step authenticate with GitHub OIDC, no stored credentials
+    # Read by .kamal/secrets
+    env:
+      KAMAL_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+      CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
+      CERTIFICATE_PEM: ${{ secrets.CERTIFICATE_PEM }}
+      PRIVATE_KEY_PEM: ${{ secrets.PRIVATE_KEY_PEM }}
     # All repos share one WireGuard key, so deploy one at a time.
     concurrency:
       group: deploy
@@ -82,20 +87,7 @@ jobs:
 
       - run: gem install kamal
 
-      # Exports the app secrets from Infisical's `prod` environment as env vars for .kamal/secrets.
-      # The identity ID and project slug aren't secret; they're repo Actions variables.
-      - uses: Infisical/secrets-action@v1.0.16
-        with:
-          method: oidc
-          identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
-          project-slug: ${{ vars.INFISICAL_PROJECT_SLUG }}
-          env-slug: prod
-
       # First deploy only: start the Kokoro container if it isn't running yet
       - run: kamal accessory details kokoro | grep -q ' Up ' || kamal accessory boot kokoro
-        env:
-          KAMAL_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
 
       - run: kamal deploy --skip-push
-        env:
-          KAMAL_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
