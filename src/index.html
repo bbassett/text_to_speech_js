@@ -15,7 +15,7 @@
     .card { background: var(--card); border-radius: .5rem; padding: 1.5rem; box-shadow: 0 1px 3px #0002; display: grid; gap: 1rem; }
     label { font-size: .875rem; font-weight: 500; }
     .row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-    input[type=url], textarea, select { width: 100%; margin-top: .4rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--card); color: inherit; font: inherit; }
+    input[type=url], input[type=file], textarea, select { width: 100%; margin-top: .4rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--card); color: inherit; font: inherit; }
     :disabled { opacity: .5; cursor: not-allowed; }
     .or { text-align: center; color: var(--muted); }
     .link { background: none; border: 0; color: #dc2626; font-size: .75rem; cursor: pointer; padding: 0; }
@@ -41,6 +41,12 @@
     <div>
       <div class="row"><label for="url-input">Enter URL to extract and convert text:</label><button class="link clear" hidden>Clear</button></div>
       <input id="url-input" type="url" placeholder="https://example.com/article">
+    </div>
+    <div class="or">OR</div>
+    <div>
+      <label for="epub-input">Upload an EPUB and pick a chapter:</label>
+      <input id="epub-input" type="file" accept=".epub,application/epub+zip">
+      <select id="chapter-select" hidden></select>
     </div>
     <div class="or">OR</div>
     <div>
@@ -281,6 +287,105 @@
   document.querySelectorAll("[data-skip]").forEach((b) => (b.onclick = () => {
     audio.currentTime = Math.min(Math.max(0, audio.currentTime + +b.dataset.skip), audio.duration || Infinity);
   }));
+
+  // EPUBs are parsed in the browser: the book never leaves the user's machine, only the chosen chapter's text does
+  let jszip;
+  const loadJsZip = () => jszip ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    Object.assign(s, {
+      src: "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",
+      integrity: "sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG",
+      crossOrigin: "anonymous", onload: () => resolve(JSZip), onerror: () => { jszip = null; reject(new Error("Could not load the EPUB reader")); },
+    });
+    document.head.appendChild(s);
+  });
+
+  let chapters = [];
+
+  async function readEpub(file) {
+    const zip = await (await loadJsZip()).loadAsync(file);
+    const read = async (path) => {
+      const f = zip.file(path);
+      if (!f) throw new Error(`Not a valid EPUB (missing ${path})`);
+      return f.async("string");
+    };
+    const parse = (s, type = "application/xml") => new DOMParser().parseFromString(s, type);
+    const encryption = zip.file("META-INF/encryption.xml");
+    // Fonts may be obfuscated in a DRM-free book; encrypted text means DRM
+    if (encryption && /URI="[^"]+\.x?html?"/i.test(await encryption.async("string"))) {
+      throw new Error("This EPUB is DRM-protected and can't be read");
+    }
+
+    const opfPath = parse(await read("META-INF/container.xml")).querySelector("rootfile")?.getAttribute("full-path");
+    if (!opfPath) throw new Error("Not a valid EPUB (no package file)");
+    const opf = parse(await read(opfPath));
+    // Zip paths are relative to the zip root; hrefs are relative to the file they appear in
+    const resolve = (href, from) => decodeURIComponent(new URL(href, `http://x/${from}`).pathname.slice(1));
+    const items = new Map([...opf.querySelectorAll("manifest > item")].map((i) => [i.getAttribute("id"), i]));
+    const hrefOf = (item) => resolve(item.getAttribute("href"), opfPath);
+
+    // Titles from the table of contents: EPUB 3 nav document, else EPUB 2 NCX; first entry per file wins
+    const titles = new Map();
+    const add = (src, from, title) => {
+      const path = resolve(src.split("#")[0], from);
+      if (title.trim() && !titles.has(path)) titles.set(path, title.replace(/\s+/g, " ").trim());
+    };
+    const nav = [...items.values()].find((i) => /\bnav\b/.test(i.getAttribute("properties") || ""));
+    const ncx = items.get(opf.querySelector("spine")?.getAttribute("toc")) || [...items.values()].find((i) => i.getAttribute("media-type") === "application/x-dtbncx+xml");
+    if (nav && zip.file(hrefOf(nav))) {
+      const doc = parse(await read(hrefOf(nav)), "text/html");
+      const toc = [...doc.querySelectorAll("nav")].find((n) => n.getAttribute("epub:type") === "toc") || doc.querySelector("nav");
+      toc?.querySelectorAll("a[href]").forEach((a) => add(a.getAttribute("href"), hrefOf(nav), a.textContent));
+    } else if (ncx && zip.file(hrefOf(ncx))) {
+      parse(await read(hrefOf(ncx))).querySelectorAll("navPoint").forEach((p) =>
+        add(p.querySelector("content")?.getAttribute("src") || "", hrefOf(ncx), p.querySelector("navLabel")?.textContent || ""));
+    }
+
+    const result = [];
+    for (const ref of opf.querySelectorAll("spine > itemref")) {
+      const item = items.get(ref.getAttribute("idref"));
+      if (!item || !zip.file(hrefOf(item))) continue;
+      // text/html parsing is forgiving of the malformed XHTML some books ship
+      const body = parse(await read(hrefOf(item)), "text/html").body;
+      if (!body) continue;
+      body.querySelectorAll("script, style").forEach((el) => el.remove());
+      body.querySelectorAll("p, div, h1, h2, h3, h4, h5, h6, li, br, blockquote, tr, section").forEach((el) => el.after("\n"));
+      const text = body.textContent.replace(/[ \t\u00a0]+/g, " ").replace(/\s*\n\s*/g, "\n\n").trim();
+      if (!text) continue; // cover images and blank pages
+      const heading = body.querySelector("h1, h2, h3")?.textContent.replace(/\s+/g, " ").trim();
+      result.push({ title: titles.get(hrefOf(item)) || heading || `Section ${result.length + 1}`, text });
+    }
+    if (!result.length) throw new Error("No readable text found in this EPUB");
+    return result;
+  }
+
+  $("epub-input").onchange = async (e) => {
+    const file = e.target.files[0];
+    const select = $("chapter-select");
+    select.hidden = true;
+    chapters = [];
+    if (!file) return;
+    showError(null);
+    try {
+      chapters = await readEpub(file);
+      select.replaceChildren(new Option("Choose a chapter...", ""), ...chapters.map((c, i) =>
+        new Option(`${c.title} (${Math.max(1, Math.round(c.text.split(/\s+/).length / 150))} min)`, i)));
+      select.hidden = false;
+    } catch (err) {
+      showError(err.message.includes("zip") ? "This file isn't a valid EPUB" : err.message);
+    }
+  };
+
+  $("chapter-select").onchange = (e) => {
+    const chapter = chapters[e.target.value];
+    if (!chapter) return;
+    urlInput.value = "";
+    textInput.value = chapter.text;
+    $("info").textContent = `Chapter: ${chapter.title} (${chapter.text.length.toLocaleString()} characters)`;
+    $("info").hidden = false;
+    render();
+    scheduleAuto();
+  };
 
   $("download").onclick = () => {
     if (!chunks.length) return;
