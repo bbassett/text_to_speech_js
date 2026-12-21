@@ -438,7 +438,10 @@ async fn fetch_page(http: &reqwest::Client, url: reqwest::Url) -> Result<String,
 }
 
 fn extract(html: &str, url: &str) -> Option<(String, String)> {
-    let article = dom_smoothie::Readability::new(html, Some(url), None).ok()?.parse().ok()?;
+    // Formatted puts line breaks between blocks; the default (raw textContent) runs
+    // neighbouring elements together, like "RaphaelsonDec 11, 2026Table of Contents"
+    let config = dom_smoothie::Config { text_mode: dom_smoothie::TextMode::Formatted, ..Default::default() };
+    let article = dom_smoothie::Readability::new(html, Some(url), Some(config)).ok()?.parse().ok()?;
     let text = article.text_content.trim().to_owned();
     (!text.is_empty()).then_some((article.title, text))
 }
@@ -502,11 +505,13 @@ mod tests {
         let para = "The quick brown fox jumps over the lazy dog, again and again, for testing. ".repeat(10);
         let html = format!(
             "<html><head><title>Fox News Today</title></head><body><nav>Home | About</nav>\
-             <article><h1>Fox News Today</h1><p>{para}</p><p>{para}</p></article></body></html>"
+             <article><h1>Fox News Today</h1><div><div>Jane Doe</div><time>Dec 11, 2026</time></div>\
+             <p>{para}</p><p>{para}</p></article></body></html>"
         );
         let (title, text) = extract(&html, "https://example.com/fox").unwrap();
         assert_eq!(title, "Fox News Today");
         assert!(text.contains("quick brown fox"));
         assert!(!text.contains("Home | About"));
+        assert!(!text.contains("DoeDec"), "neighbouring blocks must not run together");
     }
 }
