@@ -84,6 +84,7 @@ async fn main() -> Result<(), BoxError> {
         .route("/api/url-to-text", post(url_to_text))
         .route("/api/audio", get(list_audio))
         .route("/api/audio/{id}", get(play_audio).delete(delete_audio))
+        .route("/api/audio/{id}/text", get(audio_text))
         .route_layer(middleware::from_fn_with_state(app.clone(), require_auth));
 
     let sign_in = get(|State(app): Shared| async move { Html(app.sign_in_html.clone()) });
@@ -210,10 +211,14 @@ async fn tts(State(app): Shared, Extension(UserId(user)): Extension<UserId>, Jso
             }
         }
         if let Some(b2) = &app.b2 {
-            let name = format!("audio/{user}/{}.mp3", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis());
+            let base = format!("audio/{user}/{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis());
             let info = [("title", title.as_str()), ("voice", req.voice.as_str())];
-            if let Err(e) = b2.upload(&app.http, &name, audio, &info).await {
-                eprintln!("b2 upload {name}: {e}");
+            // The text goes next to the clip so the page can show what a saved clip says
+            let uploads = [("mp3", "audio/mpeg", audio, &info[..]), ("txt", "text/plain; charset=utf-8", req.text.into_bytes(), &[][..])];
+            for (ext, content_type, data, info) in uploads {
+                if let Err(e) = b2.upload(&app.http, &format!("{base}.{ext}"), content_type, data, info).await {
+                    eprintln!("b2 upload {base}.{ext}: {e}");
+                }
             }
         }
     });
@@ -279,14 +284,14 @@ impl B2 {
         Ok(res.json().await?)
     }
 
-    async fn upload(&self, http: &reqwest::Client, name: &str, data: Vec<u8>, info: &[(&str, &str)]) -> Result<(), BoxError> {
+    async fn upload(&self, http: &reqwest::Client, name: &str, content_type: &str, data: Vec<u8>, info: &[(&str, &str)]) -> Result<(), BoxError> {
         let s = self.session(http).await?;
         let up = self.call(http, &s, "b2_get_upload_url", json!({ "bucketId": s.bucket_id })).await?;
         let mut req = http
             .post(up["uploadUrl"].as_str().ok_or("no upload URL")?)
             .header(header::AUTHORIZATION, up["authorizationToken"].as_str().ok_or("no upload token")?)
             .header("X-Bz-File-Name", name)
-            .header(header::CONTENT_TYPE, "audio/mpeg")
+            .header(header::CONTENT_TYPE, content_type)
             .header("X-Bz-Content-Sha1", "do_not_verify"); // TLS already protects the bytes in transit
         for (k, v) in info {
             req = req.header(format!("X-Bz-Info-{k}"), percent_encode(v));
@@ -319,12 +324,13 @@ fn b2(app: &App) -> Result<&B2, Response> {
     app.b2.as_ref().ok_or_else(|| error(StatusCode::NOT_FOUND, "Saved audio is turned off"))
 }
 
+/// A clip's file name without its extension: `.mp3` is the audio, `.txt` the text it was made from.
 /// Clip ids are the millisecond timestamps in their file names; anything else could escape the user's folder.
 fn audio_name(user: &str, id: &str) -> Result<String, Response> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return Err(error(StatusCode::NOT_FOUND, "No such audio"));
     }
-    Ok(format!("audio/{user}/{id}.mp3"))
+    Ok(format!("audio/{user}/{id}"))
 }
 
 fn b2_failed(e: BoxError) -> Response {
@@ -364,6 +370,7 @@ async fn play_audio(State(app): Shared, Extension(UserId(user)): Extension<UserI
     };
     let link = async {
         let s = b2.session(&app.http).await?;
+        let name = format!("{name}.mp3");
         let body = json!({ "bucketId": s.bucket_id, "fileNamePrefix": name, "validDurationInSeconds": 3600 });
         let auth = b2.call(&app.http, &s, "b2_get_download_authorization", body).await?;
         let token = auth["authorizationToken"].as_str().ok_or("no download token")?;
@@ -381,15 +388,42 @@ async fn delete_audio(State(app): Shared, Extension(UserId(user)): Extension<Use
         (Err(e), _) | (_, Err(e)) => return e,
     };
     let deleted = async {
-        let files = b2.list(&app.http, &name).await?;
-        let Some(file) = files.iter().find(|f| f["fileName"] == name.as_str()) else { return Ok(false) };
+        let files = b2.list(&app.http, &format!("{name}.")).await?; // the clip and its text
         let s = b2.session(&app.http).await?;
-        b2.call(&app.http, &s, "b2_delete_file_version", json!({ "fileName": name, "fileId": file["fileId"] })).await?;
-        Ok::<_, BoxError>(true)
+        for file in &files {
+            b2.call(&app.http, &s, "b2_delete_file_version", json!({ "fileName": file["fileName"], "fileId": file["fileId"] })).await?;
+        }
+        Ok::<_, BoxError>(!files.is_empty())
     };
     match deleted.await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => error(StatusCode::NOT_FOUND, "No such audio"),
+        Err(e) => b2_failed(e),
+    }
+}
+
+/// The text a clip was made from. Clips saved before texts were kept have none: 404.
+async fn audio_text(State(app): Shared, Extension(UserId(user)): Extension<UserId>, Path(id): Path<String>) -> Response {
+    let (b2, name) = match (b2(&app), audio_name(&user, &id)) {
+        (Ok(b2), Ok(name)) => (b2, name),
+        (Err(e), _) | (_, Err(e)) => return e,
+    };
+    let text = async {
+        let s = b2.session(&app.http).await?;
+        let res = app
+            .http
+            .get(format!("{}/file/{}/{name}.txt", s.download_url, s.bucket_name))
+            .header(header::AUTHORIZATION, &s.token)
+            .send()
+            .await?;
+        if res.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok::<_, BoxError>(Some(res.error_for_status()?.text().await?))
+    };
+    match text.await {
+        Ok(Some(text)) => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "No text was saved for this clip"),
         Err(e) => b2_failed(e),
     }
 }
@@ -495,7 +529,7 @@ mod tests {
     #[test]
     fn encodes_metadata_and_guards_clip_ids() {
         assert_eq!(percent_encode("Dune — Ch. 3"), "Dune%20%E2%80%94%20Ch.%203");
-        assert_eq!(audio_name("user_1", "1734").ok().as_deref(), Some("audio/user_1/1734.mp3"));
+        assert_eq!(audio_name("user_1", "1734").ok().as_deref(), Some("audio/user_1/1734"));
         assert!(audio_name("user_1", "../user_2/1734").is_err());
         assert!(audio_name("user_1", "").is_err());
     }

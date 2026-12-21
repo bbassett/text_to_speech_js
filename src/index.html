@@ -8,25 +8,30 @@
     :root { color-scheme: light dark; --bg: #f9fafb; --card: #fff; --text: #111827; --muted: #6b7280; --border: #d1d5db; --accent: #2563eb; --soft: #e5e7eb; }
     @media (prefers-color-scheme: dark) { :root { --bg: #111827; --card: #1f2937; --text: #f9fafb; --muted: #9ca3af; --border: #4b5563; --soft: #374151; } }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 3rem 1rem; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
-    main { max-width: 36rem; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
+    body { margin: 0; padding: 2rem 1rem; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+    header, .banner, .layout { max-width: 84rem; margin-left: auto; margin-right: auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
     h1 { margin: 0; font-size: 1.9rem; }
-    .card { background: var(--card); border-radius: .5rem; padding: 1.5rem; box-shadow: 0 1px 3px #0002; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; } /* minmax: long chapter names can't stretch the card */
+    h2 { margin: 0; font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+    /* minmax(0, …): long titles can't stretch a column */
+    .layout { display: grid; grid-template-columns: 17rem minmax(0, 1fr) 19rem; gap: 1rem; align-items: start; }
+    @media (max-width: 64rem) { .layout { grid-template-columns: minmax(0, 1fr); } }
+    .card { background: var(--card); border-radius: .5rem; padding: 1.25rem; box-shadow: 0 1px 3px #0002; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-content: start; }
     label { font-size: .875rem; font-weight: 500; }
     .row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
     input[type=url], input[type=file], textarea, select { width: 100%; margin-top: .4rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--card); color: inherit; font: inherit; }
     select { text-overflow: ellipsis; }
+    textarea { min-height: 55vh; resize: vertical; line-height: 1.6; }
     :disabled { opacity: .5; cursor: not-allowed; }
-    .or { text-align: center; color: var(--muted); }
+    .muted { color: var(--muted); font-size: .8rem; margin: 0; }
     .link { background: none; border: 0; color: #dc2626; font-size: .75rem; cursor: pointer; padding: 0; }
     .info { padding: .75rem; border: 1px solid #93c5fd; border-radius: .375rem; background: #2563eb14; font-size: .8rem; overflow-wrap: anywhere; }
     .banner { display: flex; gap: .75rem; align-items: start; margin-bottom: 1rem; }
     .banner .link { color: inherit; font-size: 1.1rem; line-height: 1; }
-    .error { padding: .75rem; border: 1px solid #f87171; border-radius: .375rem; background: #dc262622; color: #dc2626; }
+    .error { padding: .75rem; border: 1px solid #f87171; border-radius: .375rem; background: #dc262622; color: #dc2626; font-size: .875rem; }
     button.primary, button.ghost, .speeds button, .skip button { border: 0; border-radius: .375rem; padding: .5rem 1rem; font: inherit; font-weight: 500; cursor: pointer; }
     button.primary { flex: 1; background: var(--accent); color: #fff; }
-    button.ghost { width: 100%; background: var(--card); border: 1px solid var(--border); color: inherit; }
+    button.ghost { background: var(--card); border: 1px solid var(--border); color: inherit; }
     .speeds button, .skip button { background: var(--soft); color: inherit; }
     .speeds button.on { background: var(--accent); color: #fff; }
     .speeds, .skip { display: flex; gap: .5rem; }
@@ -34,41 +39,47 @@
     audio { width: 100%; }
     #progress progress { width: 100%; }
     #progress small { color: var(--muted); }
-    #history ul { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
-    #history li { display: flex; align-items: center; gap: .5rem; }
-    #history li > button:first-child { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: .35rem 0; color: inherit; font: inherit; cursor: pointer; }
+    /* Source picker: three stacked items, the chosen one shows its controls */
+    .sources { display: grid; gap: .25rem; }
+    .sources > button { text-align: left; background: none; border: 1px solid transparent; border-radius: .375rem; padding: .5rem .75rem; color: inherit; font: inherit; cursor: pointer; }
+    .sources > button:hover { background: var(--soft); }
+    .sources > button[aria-selected=true] { border-color: var(--accent); background: #2563eb14; font-weight: 500; }
+    .sources > button small { display: block; color: var(--muted); font-weight: 400; }
+    .panel { padding: .25rem .25rem .75rem; }
+    #history ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+    #history li { display: flex; align-items: center; gap: .5rem; border-radius: .375rem; padding: 0 .5rem; }
+    #history li.playing { background: #2563eb14; }
+    #history li > button:first-child { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: .45rem 0; color: inherit; font: inherit; cursor: pointer; }
     #history li span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #history small { color: var(--muted); }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
-<main>
-  <header><h1>Text to Speech</h1><div id="user-button"></div></header>
-  <div id="stream-banner" class="info banner" role="status" hidden>
-    <span>This browser has to finish generating audio before it can play. In Chrome or Edge, audio starts playing while it's still being generated.</span>
-    <button class="link" aria-label="Dismiss">&times;</button>
-  </div>
-  <div class="card">
-    <div class="or">Fill in one field below; filling one disables the other</div>
+<header><h1>Text to Speech</h1><div id="user-button"></div></header>
+<div id="stream-banner" class="info banner" role="status" hidden>
+  <span>This browser has to finish generating audio before it can play. In Chrome or Edge, audio starts playing while it's still being generated.</span>
+  <button class="link" aria-label="Dismiss">&times;</button>
+</div>
 
-    <div>
-      <div class="row"><label for="url-input">Enter URL to extract and convert text:</label><button class="link clear" hidden>Clear</button></div>
-      <input id="url-input" type="url" placeholder="https://example.com/article">
+<div class="layout">
+  <!-- Left: where the text comes from, and how to read it -->
+  <aside class="card">
+    <h2>Source</h2>
+    <div class="sources" role="tablist">
+      <button role="tab" data-source="text" aria-selected="true">Raw text<small>Type or paste in the text box</small></button>
+      <button role="tab" data-source="epub" aria-selected="false">EPUB<small>Pick a chapter from a book</small></button>
+      <div class="panel" data-panel="epub" hidden>
+        <label for="epub-input">Book file:</label>
+        <input id="epub-input" type="file" accept=".epub,application/epub+zip">
+        <select id="chapter-select" aria-label="Chapter" hidden></select>
+      </div>
+      <button role="tab" data-source="url" aria-selected="false">URL<small>Read an article from the web</small></button>
+      <div class="panel" data-panel="url" hidden>
+        <label for="url-input">Article address:</label>
+        <input id="url-input" type="url" placeholder="https://example.com/article">
+      </div>
     </div>
-    <div class="or">OR</div>
-    <div>
-      <label for="epub-input">Upload an EPUB and pick a chapter:</label>
-      <input id="epub-input" type="file" accept=".epub,application/epub+zip">
-      <select id="chapter-select" hidden></select>
-    </div>
-    <div class="or">OR</div>
-    <div>
-      <div class="row"><label for="text-input">Enter text directly:</label><button class="link clear" hidden>Clear</button></div>
-      <textarea id="text-input" rows="4" placeholder="Type your text here..."></textarea>
-    </div>
-
-    <div id="info" class="info" hidden></div>
 
     <div>
       <label for="voice-select">Voice:</label>
@@ -88,18 +99,17 @@
       </select>
     </div>
 
-    <div id="error" class="error" role="alert" hidden></div>
-
     <div class="row">
       <button id="convert" class="primary" disabled>Convert to Speech</button>
       <label><input id="auto" type="checkbox"> Auto</label>
     </div>
 
-    <div id="progress" hidden>
-      <progress max="1"></progress>
-      <small></small>
-    </div>
+    <div id="error" class="error" role="alert" hidden></div>
+  </aside>
 
+  <!-- Center: the player, then the text it's reading -->
+  <main class="card">
+    <p id="player-empty" class="muted">Audio plays here. Choose a source, then Convert to Speech, or pick a saved clip.</p>
     <div id="player" hidden>
       <audio id="audio" controls></audio>
       <div class="row" style="margin-top:.75rem">
@@ -111,17 +121,31 @@
           <button data-skip="15" title="Forward 15 seconds" aria-label="Forward 15 seconds">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/><text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="8" font-weight="bold">15</text></svg>
           </button>
+          <button id="download" class="ghost" title="Download audio">Download</button>
         </div>
       </div>
-      <button id="download" class="ghost" style="margin-top:.75rem">Download Audio</button>
     </div>
 
-    <div id="history" hidden>
-      <label>Saved audio</label>
-      <ul id="history-list"></ul>
+    <div id="progress" hidden>
+      <progress max="1"></progress>
+      <small></small>
     </div>
-  </div>
-</main>
+
+    <div id="info" class="info" hidden></div>
+
+    <div>
+      <div class="row"><label for="text-input">Text</label><button class="link" id="clear" hidden>Clear</button></div>
+      <textarea id="text-input" placeholder="Type or paste text here, or choose an EPUB or URL on the left."></textarea>
+    </div>
+  </main>
+
+  <!-- Right: saved clips -->
+  <aside id="history" class="card">
+    <h2>Saved audio</h2>
+    <p id="history-empty" class="muted">Clips you generate are saved here.</p>
+    <ul id="history-list"></ul>
+  </aside>
+</div>
 
 <script>
   // clerk-js keeps the `__session` cookie fresh, which the server checks on every request
@@ -157,6 +181,20 @@
   };
   let expectedSeconds = 0; // rough length of the clip being generated, from its word count
   let title = null; // friendly name saved with the audio: the article or chapter it came from
+  let playingId = null; // the saved clip in the player, highlighted in the saved list
+
+  // Source picker on the left: the chosen item shows its controls; all of them fill the text box
+  let source = localStorage.source || "text";
+  function selectSource(name) {
+    source = localStorage.source = name;
+    document.querySelectorAll("[data-source]").forEach((b) => b.setAttribute("aria-selected", b.dataset.source === name));
+    document.querySelectorAll("[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== name));
+    render();
+  }
+  document.querySelectorAll("[data-source]").forEach((b) => (b.onclick = () => {
+    selectSource(b.dataset.source);
+    ({ text: textInput, epub: $("epub-input"), url: urlInput })[b.dataset.source].focus();
+  }));
 
   // Preferences survive reloads
   let speed = parseFloat(localStorage.speed) || 1;
@@ -165,16 +203,17 @@
   voice.onchange = () => (localStorage.voice = voice.value);
   auto.onchange = () => { localStorage.auto = auto.checked; scheduleAuto(); };
 
+  const extractFirst = () => source === "url" && urlInput.value.trim() && !textInput.value.trim();
+
   function render() {
-    const url = urlInput.value.trim(), text = textInput.value.trim();
-    urlInput.disabled = !!text;
-    textInput.disabled = !!url;
-    document.querySelector(".clear").hidden = !urlInput.value;
-    document.querySelectorAll(".clear")[1].hidden = !textInput.value;
-    convertBtn.disabled = (!url && !text) || !!busy;
+    const text = textInput.value.trim();
+    $("clear").hidden = !textInput.value && !urlInput.value;
+    convertBtn.disabled = (!text && !extractFirst()) || !!busy;
     convertBtn.textContent = busy === "speak" ? "Generating Speech..."
       : busy === "extract" ? "Extracting Text..."
-      : url && !text ? "Extract & Convert to Speech" : "Convert to Speech";
+      : extractFirst() ? "Extract & Convert to Speech" : "Convert to Speech";
+    $("player-empty").hidden = !$("player").hidden;
+    document.querySelectorAll("#history-list li").forEach((li) => li.classList.toggle("playing", li.dataset.id === playingId));
     document.querySelectorAll("[data-speed]").forEach((b) => b.classList.toggle("on", +b.dataset.speed === speed));
     $("download").disabled = busy === "speak" || !chunks.length;
   }
@@ -219,20 +258,20 @@
   }
 
   async function speak() {
-    if (urlInput.value.trim() && !textInput.value.trim()) return extract();
+    if (extractFirst()) return extract();
     const text = textInput.value;
     if (!text.trim()) return;
 
     controller?.abort();
     controller = new AbortController();
-    busy = "speak"; showError(null); chunks = []; render();
+    busy = "speak"; showError(null); chunks = []; playingId = null; render();
     expectedSeconds = text.split(/\s+/).length / 200 * 60; // Kokoro reads about 200 words a minute at 1x (measured); punctuation-heavy text runs slower
     showProgress(0);
     try {
       const res = await postJson("/api/tts-stream", { text, voice: voice.value, title }, controller.signal);
       $("player").hidden = false;
       await (streamable ? playStreaming(res) : playWhole(res));
-      loadHistory(); // the server saves the clip before the stream ends
+      loadHistory(true); // the server saves the clip before the stream ends
     } catch (e) {
       if (e.name === "AbortError") return;
       showError(e.message);
@@ -321,20 +360,21 @@
   urlInput.oninput = () => {
     render();
     clearTimeout(urlTimer);
-    if (urlInput.value.trim() && !textInput.value.trim()) urlTimer = setTimeout(extract, 200);
+    if (extractFirst()) urlTimer = setTimeout(extract, 200);
   };
   textInput.oninput = () => { title = null; render(); scheduleAuto(); };
   convertBtn.onclick = speak;
 
-  document.querySelectorAll(".clear").forEach((b) => (b.onclick = () => {
+  $("clear").onclick = () => {
     controller?.abort();
     urlInput.value = textInput.value = "";
-    title = null;
+    $("chapter-select").value = "";
+    title = playingId = null;
     $("info").hidden = $("player").hidden = true;
     audio.pause();
     showError(null);
     render();
-  }));
+  };
 
   document.querySelectorAll("[data-speed]").forEach((b) => (b.onclick = () => {
     speed = +b.dataset.speed;
@@ -448,11 +488,14 @@
     scheduleAuto();
   };
 
-  async function loadHistory() {
+  // justGenerated: the newest clip is the one now in the player
+  async function loadHistory(justGenerated) {
     try {
       const clips = await (await api("/api/audio")).json();
+      if (justGenerated) playingId = clips[0]?.id ?? null;
       $("history-list").replaceChildren(...clips.map(historyItem));
-      $("history").hidden = !clips.length;
+      $("history-empty").hidden = clips.length > 0;
+      render();
     } catch (e) {
       console.error("saved audio:", e);
     }
@@ -460,6 +503,7 @@
 
   function historyItem(clip) {
     const li = document.createElement("li");
+    li.dataset.id = clip.id;
     const play = document.createElement("button");
     const name = document.createElement("span");
     const meta = document.createElement("small");
@@ -471,12 +515,20 @@
       controller?.abort();
       await freshCookie();
       chunks = []; showError(null);
+      playingId = clip.id;
       URL.revokeObjectURL(audio.src);
       audio.src = `/api/audio/${clip.id}`; // the server redirects to a short-lived B2 link
       audio.playbackRate = speed;
       $("player").hidden = false;
       render();
       audio.play().catch(() => {});
+      // Show what it says; clips saved before texts were kept have none
+      title = clip.title || null;
+      const res = await fetch(`/api/audio/${clip.id}/text`);
+      textInput.value = res.ok ? await res.text() : "";
+      $("info").textContent = res.ok ? `Saved clip: ${clip.title || "Untitled"}` : `Saved clip: ${clip.title || "Untitled"}. Its text wasn't saved (clips from before texts were kept).`;
+      $("info").hidden = false;
+      render();
     };
     const del = document.createElement("button");
     del.className = "link";
@@ -503,7 +555,7 @@
     URL.revokeObjectURL(a.href);
   };
 
-  render();
+  selectSource(source);
   loadHistory();
 </script>
 </body>
