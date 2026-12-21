@@ -29,6 +29,11 @@
     .speeds, .skip { display: flex; gap: .5rem; }
     .skip button { padding: .4rem; display: flex; }
     audio { width: 100%; }
+    #history ul { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .25rem; }
+    #history li { display: flex; align-items: center; gap: .5rem; }
+    #history li > button:first-child { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: .35rem 0; color: inherit; font: inherit; cursor: pointer; }
+    #history li span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #history small { color: var(--muted); }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -96,6 +101,11 @@
       </div>
       <button id="download" class="ghost" style="margin-top:.75rem">Download Audio</button>
     </div>
+
+    <div id="history" hidden>
+      <label>Saved audio</label>
+      <ul id="history-list"></ul>
+    </div>
   </div>
 </main>
 
@@ -124,6 +134,7 @@
   let chunks = [];
   let controller = null;
   let urlTimer, autoTimer;
+  let title = null; // friendly name saved with the audio: the article or chapter it came from
 
   // Preferences survive reloads
   let speed = parseFloat(localStorage.speed) || 1;
@@ -143,7 +154,7 @@
       : busy === "extract" ? "Extracting Text..."
       : url && !text ? "Extract & Convert to Speech" : "Convert to Speech";
     document.querySelectorAll("[data-speed]").forEach((b) => b.classList.toggle("on", +b.dataset.speed === speed));
-    $("download").disabled = busy === "speak";
+    $("download").disabled = busy === "speak" || !chunks.length;
   }
 
   function showError(message) {
@@ -151,10 +162,15 @@
     $("error").hidden = !message;
   }
 
-  async function postJson(path, body, signal) {
-    const clerk = await clerkReady;
-    await clerk.session?.getToken(); // refreshes the cookie if it is about to expire
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  // refreshes the session cookie if it is about to expire
+  const freshCookie = async () => (await clerkReady).session?.getToken();
+
+  const postJson = (path, body, signal) =>
+    api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+
+  async function api(path, init) {
+    await freshCookie();
+    const res = await fetch(path, init);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || `Request failed (${res.status})`);
@@ -169,6 +185,7 @@
     try {
       const data = await (await postJson("/api/url-to-text", { url })).json();
       textInput.value = data.text;
+      title = data.title || null;
       $("info").textContent = `Extracted from: ${data.title || "Untitled"} (${data.text.length.toLocaleString()} characters)`;
       $("info").hidden = false;
       scheduleAuto();
@@ -188,10 +205,11 @@
     controller = new AbortController();
     busy = "speak"; showError(null); chunks = []; render();
     try {
-      const res = await postJson("/api/tts-stream", { text, voice: voice.value }, controller.signal);
+      const res = await postJson("/api/tts-stream", { text, voice: voice.value, title }, controller.signal);
       $("player").hidden = false;
       const streamable = typeof MediaSource !== "undefined" && MediaSource.isTypeSupported("audio/mpeg");
       await (streamable ? playStreaming(res) : playWhole(res));
+      loadHistory(); // the server saves the clip before the stream ends
     } catch (e) {
       if (e.name === "AbortError") return;
       showError(e.message);
@@ -265,12 +283,13 @@
     clearTimeout(urlTimer);
     if (urlInput.value.trim() && !textInput.value.trim()) urlTimer = setTimeout(extract, 200);
   };
-  textInput.oninput = () => { render(); scheduleAuto(); };
+  textInput.oninput = () => { title = null; render(); scheduleAuto(); };
   convertBtn.onclick = speak;
 
   document.querySelectorAll(".clear").forEach((b) => (b.onclick = () => {
     controller?.abort();
     urlInput.value = textInput.value = "";
+    title = null;
     $("info").hidden = $("player").hidden = true;
     audio.pause();
     showError(null);
@@ -300,7 +319,7 @@
     document.head.appendChild(s);
   });
 
-  let chapters = [];
+  let book = "", chapters = [];
 
   async function readEpub(file) {
     const zip = await (await loadJsZip()).loadAsync(file);
@@ -356,7 +375,8 @@
       result.push({ title: titles.get(hrefOf(item)) || heading || `Section ${result.length + 1}`, text });
     }
     if (!result.length) throw new Error("No readable text found in this EPUB");
-    return result;
+    const book = opf.querySelector("metadata > title")?.textContent.trim() || file.name.replace(/\.epub$/i, "");
+    return { book, chapters: result };
   }
 
   $("epub-input").onchange = async (e) => {
@@ -367,7 +387,7 @@
     if (!file) return;
     showError(null);
     try {
-      chapters = await readEpub(file);
+      ({ book, chapters } = await readEpub(file));
       select.replaceChildren(new Option("Choose a chapter...", ""), ...chapters.map((c, i) =>
         new Option(`${c.title} (${Math.max(1, Math.round(c.text.split(/\s+/).length / 150))} min)`, i)));
       select.hidden = false;
@@ -381,11 +401,58 @@
     if (!chapter) return;
     urlInput.value = "";
     textInput.value = chapter.text;
+    title = `${book}: ${chapter.title}`;
     $("info").textContent = `Chapter: ${chapter.title} (${chapter.text.length.toLocaleString()} characters)`;
     $("info").hidden = false;
     render();
     scheduleAuto();
   };
+
+  async function loadHistory() {
+    try {
+      const clips = await (await api("/api/audio")).json();
+      $("history-list").replaceChildren(...clips.map(historyItem));
+      $("history").hidden = !clips.length;
+    } catch (e) {
+      console.error("saved audio:", e);
+    }
+  }
+
+  function historyItem(clip) {
+    const li = document.createElement("li");
+    const play = document.createElement("button");
+    const name = document.createElement("span");
+    const meta = document.createElement("small");
+    name.textContent = clip.title || "Untitled";
+    meta.textContent = `${new Date(clip.created).toLocaleString()} · ${clip.size < 1e6 ? `${Math.ceil(clip.size / 1e3)} KB` : `${(clip.size / 1e6).toFixed(1)} MB`}`;
+    play.title = "Play";
+    play.append(name, meta);
+    play.onclick = async () => {
+      controller?.abort();
+      await freshCookie();
+      chunks = []; showError(null);
+      URL.revokeObjectURL(audio.src);
+      audio.src = `/api/audio/${clip.id}`; // the server redirects to a short-lived B2 link
+      audio.playbackRate = speed;
+      $("player").hidden = false;
+      render();
+      audio.play().catch(() => {});
+    };
+    const del = document.createElement("button");
+    del.className = "link";
+    del.textContent = "Delete";
+    del.onclick = async () => {
+      if (!confirm(`Delete "${name.textContent}"? This can't be undone.`)) return;
+      try {
+        await api(`/api/audio/${clip.id}`, { method: "DELETE" });
+        loadHistory();
+      } catch (e) {
+        showError(e.message);
+      }
+    };
+    li.append(play, del);
+    return li;
+  }
 
   $("download").onclick = () => {
     if (!chunks.length) return;
@@ -397,6 +464,7 @@
   };
 
   render();
+  loadHistory();
 </script>
 </body>
 </html>
