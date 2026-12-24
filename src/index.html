@@ -52,6 +52,12 @@
     #history li > button:first-child { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: .45rem 0; color: inherit; font: inherit; cursor: pointer; }
     #history li span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #history small { color: var(--muted); }
+    dialog { border: 1px solid var(--border); border-radius: .5rem; padding: 0; max-width: 26rem; background: var(--card); color: inherit; box-shadow: 0 10px 30px #0005; }
+    dialog::backdrop { background: #0007; }
+    dialog form { padding: 1.25rem; } /* padding inside, so clicks on it aren't taken for backdrop clicks */
+    dialog p { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
+    dialog .row { justify-content: flex-end; }
+    button.danger { border: 0; border-radius: .375rem; padding: .5rem 1rem; font: inherit; font-weight: 500; cursor: pointer; background: #dc2626; color: #fff; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -146,6 +152,17 @@
     <ul id="history-list"></ul>
   </aside>
 </div>
+
+<!-- Confirmation for irreversible actions; Cancel is focused first, and Escape or a click outside cancels -->
+<dialog id="confirm">
+  <form method="dialog">
+    <p></p>
+    <div class="row">
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="ok" class="danger"></button>
+    </div>
+  </form>
+</dialog>
 
 <script>
   // clerk-js keeps the `__session` cookie fresh, which the server checks on every request
@@ -488,6 +505,17 @@
     scheduleAuto();
   };
 
+  // Resolves true only if the user picks the action button
+  function confirmDialog(message, action) {
+    const dialog = $("confirm");
+    dialog.querySelector("p").textContent = message;
+    dialog.querySelector('[value="ok"]').textContent = action;
+    dialog.returnValue = "";
+    dialog.showModal();
+    return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true }));
+  }
+  $("confirm").onclick = (e) => { if (e.target === $("confirm")) $("confirm").close(); }; // click on the backdrop
+
   // justGenerated: the newest clip is the one now in the player
   async function loadHistory(justGenerated) {
     try {
@@ -534,7 +562,7 @@
     del.className = "link";
     del.textContent = "Delete";
     del.onclick = async () => {
-      if (!confirm(`Delete "${name.textContent}"? This can't be undone.`)) return;
+      if (!(await confirmDialog(`Delete "${name.textContent}"? This can't be undone.`, "Delete"))) return;
       try {
         await api(`/api/audio/${clip.id}`, { method: "DELETE" });
         loadHistory();
