@@ -37,6 +37,9 @@ pull it without logging in.
 Kokoro needs about 2 GB of RAM and generates roughly 2x faster than real time on 4 CPU cores,
 shared between all users.
 
+`/api/url-to-text` only fetches from public internet addresses. Private, loopback, link-local and
+similar ones are refused, including when a name resolves to one or a page redirects to one.
+
 The deploy job needs these secrets in the GitHub repo's `production` environment:
 `WG_CONFIG` (WireGuard config for the `github-ci` peer in the playbook) and `SSH_PRIVATE_KEY`.
 
