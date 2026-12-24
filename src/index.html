@@ -62,7 +62,7 @@
   </style>
 </head>
 <body>
-<header><h1>Text to Speech</h1><div id="user-button"></div></header>
+<header><h1>Text to Speech</h1><div class="row"><a id="admin-link" href="/admin" hidden>Backoffice</a><div id="user-button"></div></div></header>
 <div id="stream-banner" class="info banner" role="status" hidden>
   <span>This browser has to finish generating audio before it can play. In Chrome or Edge, audio starts playing while it's still being generated.</span>
   <button class="link" aria-label="Dismiss">&times;</button>
@@ -110,6 +110,7 @@
       <label><input id="auto" type="checkbox"> Auto</label>
     </div>
 
+    <p id="usage" class="muted" hidden></p>
     <div id="error" class="error" role="alert" hidden></div>
   </aside>
 
@@ -289,10 +290,14 @@
       $("player").hidden = false;
       await (streamable ? playStreaming(res) : playWhole(res));
       loadHistory(true); // the server saves the clip before the stream ends
+      const usage = await loadUsage();
+      // The server only lets a clip run into the limit by stopping it there
+      if (usage && usage.used >= usage.limit) showError("You've reached today's limit, so this clip stops before the end of the text.");
     } catch (e) {
-      if (e.name === "AbortError") return;
+      if (e.name === "AbortError") return void loadUsage();
       showError(e.message);
       $("player").hidden = true;
+      loadUsage();
     } finally {
       $("progress").hidden = true;
       busy = null; render();
@@ -505,6 +510,20 @@
     scheduleAuto();
   };
 
+  // How much of today's audio limit is used
+  async function loadUsage() {
+    try {
+      const usage = await (await api("/api/usage")).json();
+      const resets = new Date(usage.resets * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      $("usage").textContent = `${Math.floor(Math.min(usage.used, usage.limit) / 60)} of ${usage.limit / 60} minutes used today. Resets at ${resets}.`;
+      $("usage").hidden = false;
+      $("admin-link").hidden = !usage.admin;
+      return usage;
+    } catch (e) {
+      console.error("usage:", e);
+    }
+  }
+
   // Resolves true only if the user picks the action button
   function confirmDialog(message, action) {
     const dialog = $("confirm");
@@ -585,6 +604,7 @@
 
   selectSource(source);
   loadHistory();
+  loadUsage();
 </script>
 </body>
 </html>

@@ -5,7 +5,7 @@ use axum::{
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use base64::Engine;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, jwk::JwkSet};
@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod limits;
+use limits::Limits;
+
 type BoxError = Box<dyn Error + Send + Sync>;
 
 struct App {
@@ -29,10 +32,12 @@ struct App {
     kokoro_url: String,
     index_html: String,
     sign_in_html: String,
+    admin_html: String,
     /// Clerk's signing keys, by key id
     keys: Vec<(Option<String>, DecodingKey)>,
     /// Where generated audio is kept; None when the B2 variables aren't set, which turns saving off
     b2: Option<B2>,
+    limits: Limits,
 }
 
 /// The signed-in user's Clerk id, put on the request by `require_auth`
@@ -73,7 +78,18 @@ async fn main() -> Result<(), BoxError> {
         kokoro_url: std::env::var("KOKORO_URL").unwrap_or("http://localhost:8880".into()),
         index_html: include_str!("index.html").replace("{{PK}}", &pk),
         sign_in_html: include_str!("sign-in.html").replace("{{PK}}", &pk),
+        admin_html: include_str!("admin.html").replace("{{PK}}", &pk),
         keys,
+        limits: Limits::new(
+            match std::env::var("CLERK_SECRET_KEY") {
+                Ok(secret_key) if !secret_key.is_empty() => Some(limits::Clerk { url: "https://api.clerk.com".into(), secret_key }),
+                _ => {
+                    println!("CLERK_SECRET_KEY not set: everyone gets the default daily limit, and the backoffice is off");
+                    None
+                }
+            },
+            std::env::var("ADMIN_EMAIL").ok().filter(|e| !e.is_empty()),
+        ),
         b2: match (std::env::var("B2_KEY_ID"), std::env::var("B2_APP_KEY")) {
             (Ok(key_id), Ok(app_key)) => Some(B2 { key_id, app_key, session: Default::default() }),
             _ => {
@@ -83,6 +99,20 @@ async fn main() -> Result<(), BoxError> {
         },
     });
 
+    let port = std::env::var("PORT").unwrap_or("3000".into());
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
+    println!("listening on :{port}");
+    axum::serve(listener, router(app)).await?;
+    Ok(())
+}
+
+fn router(app: Arc<App>) -> Router {
+    let admin = Router::new()
+        .route("/admin", get(|State(app): Shared| async move { Html(app.admin_html.clone()) }))
+        .route("/api/admin/users", get(limits::list_users))
+        .route("/api/admin/users/{id}/limit", put(limits::set_limit))
+        .route_layer(middleware::from_fn_with_state(app.clone(), limits::require_admin));
+
     let protected = Router::new()
         .route("/", get(|State(app): Shared| async move { Html(app.index_html.clone()) }))
         .route("/api/tts-stream", post(tts))
@@ -90,20 +120,16 @@ async fn main() -> Result<(), BoxError> {
         .route("/api/audio", get(list_audio))
         .route("/api/audio/{id}", get(play_audio).delete(delete_audio))
         .route("/api/audio/{id}/text", get(audio_text))
+        .route("/api/usage", get(limits::usage))
+        .merge(admin)
         .route_layer(middleware::from_fn_with_state(app.clone(), require_auth));
 
     let sign_in = get(|State(app): Shared| async move { Html(app.sign_in_html.clone()) });
-    let router = Router::new()
+    Router::new()
         .route("/sign-in", sign_in.clone())
         .route("/sign-up", sign_in)
         .merge(protected)
-        .with_state(app);
-
-    let port = std::env::var("PORT").unwrap_or("3000".into());
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
-    println!("listening on :{port}");
-    axum::serve(listener, router).await?;
-    Ok(())
+        .with_state(app)
 }
 
 /// The Clerk Frontend API host is base64-encoded inside the publishable key, with a trailing `$`.
@@ -137,9 +163,12 @@ fn signed_in(app: &App, req: &Request) -> Option<String> {
     validation.validate_nbf = true;
     validation.validate_aud = false; // Clerk session tokens carry no `aud`
     let claims = jsonwebtoken::decode::<Value>(token, key, &validation).ok()?.claims;
-    // The id becomes part of B2 file names, so only accept the characters Clerk ids use
-    let sub = claims["sub"].as_str()?;
-    sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_').then(|| sub.to_owned())
+    claims["sub"].as_str().filter(|sub| valid_user_id(sub)).map(str::to_owned)
+}
+
+/// Ids become part of B2 file names and Clerk API paths, so only accept the characters Clerk ids use.
+fn valid_user_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 async fn require_auth(State(app): Shared, mut req: Request, next: Next) -> Response {
@@ -176,6 +205,10 @@ async fn tts(State(app): Shared, Extension(UserId(user)): Extension<UserId>, Jso
     if req.text.len() > MAX_TEXT_BYTES {
         return error(StatusCode::PAYLOAD_TOO_LARGE, "Text is too long (1 MB max)");
     }
+    let mut meter = match Limits::start(&app, &user, &req.text).await {
+        Ok(meter) => meter,
+        Err(refused) => return refused,
+    };
     let res = app
         .http
         .post(format!("{}/v1/audio/speech", app.kokoro_url))
@@ -205,15 +238,36 @@ async fn tts(State(app): Shared, Extension(UserId(user)): Extension<UserId>, Jso
     tokio::spawn(async move {
         let mut stream = res.bytes_stream();
         let mut audio = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(e) => return drop(tx.send(Err(std::io::Error::other(e))).await),
+        let mut complete = true;
+        loop {
+            let chunk = tokio::select! {
+                chunk = stream.next() => chunk,
+                // Stop as soon as the browser goes away, not at the next chunk, so the user's next clip can start
+                _ = tx.closed() => { complete = false; break }
             };
+            let chunk = match chunk {
+                None => break,
+                Some(Ok(c)) => c,
+                Some(Err(e)) => {
+                    let _ = tx.send(Err(std::io::Error::other(e))).await;
+                    complete = false;
+                    break;
+                }
+            };
+            let within_limit = meter.count(&chunk);
             audio.extend_from_slice(&chunk);
             if tx.send(Ok(chunk)).await.is_err() {
-                return; // the browser went away, so don't keep a half-finished clip
+                complete = false;
+                break;
             }
+            if !within_limit {
+                break; // what was generated so far is still played and saved
+            }
+        }
+        drop(stream); // stops Kokoro if it's still going
+        meter.finish().await;
+        if !complete {
+            return; // the browser went away or Kokoro failed, so don't keep a half-finished clip
         }
         if let Some(b2) = &app.b2 {
             let base = format!("audio/{user}/{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis());
@@ -562,20 +616,22 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn test_app(kokoro_url: String) -> App {
+    pub(crate) fn test_app(kokoro_url: String) -> App {
         App {
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
             pages: page_client(is_public).unwrap(),
             kokoro_url,
             index_html: String::new(),
             sign_in_html: String::new(),
+            admin_html: String::new(),
             keys: vec![],
             b2: None,
+            limits: Limits::new(None, None),
         }
     }
 
     /// Serves `router` on a free local port and returns the port
-    async fn serve(router: Router) -> u16 {
+    pub(crate) async fn serve(router: Router) -> u16 {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

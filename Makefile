@@ -5,5 +5,5 @@ SHELL := bash
 .PHONY: start
 start:
 	@docker start kokoro >/dev/null 2>&1 || echo "Kokoro container not started; speech will fail until it runs"
-	set -a; source <(grep '^B2_' .env | tr -d '"'); set +a; \
+	set -a; source <(grep -E '^(B2_|CLERK_SECRET_KEY=|ADMIN_EMAIL=)' .env | tr -d '"'); set +a; \
 	CLERK_PUBLISHABLE_KEY=$$(grep '^NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=' .env | cut -d= -f2- | tr -d '"') cargo run

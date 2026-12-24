@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backoffice · Text to Speech</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f9fafb; --card: #fff; --text: #111827; --muted: #6b7280; --border: #d1d5db; --accent: #2563eb; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #111827; --card: #1f2937; --text: #f9fafb; --muted: #9ca3af; --border: #4b5563; } }
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; max-width: 56rem; padding: 2rem 1rem; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+    h1 { margin: 0; font-size: 1.9rem; }
+    a { color: var(--accent); }
+    input { padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .375rem; background: var(--card); color: inherit; font: inherit; }
+    #search { width: 100%; }
+    button { border: 1px solid var(--border); border-radius: .375rem; padding: .5rem .9rem; font: inherit; font-weight: 500; cursor: pointer; background: var(--card); color: inherit; }
+    button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; }
+    :disabled { opacity: .5; cursor: not-allowed; }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .error { padding: .75rem; border: 1px solid #f87171; border-radius: .375rem; background: #dc262622; color: #dc2626; }
+    ul { list-style: none; margin: 1rem 0; padding: 0; background: var(--card); border-radius: .5rem; box-shadow: 0 1px 3px #0002; }
+    li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding: .9rem 1.25rem; }
+    li + li { border-top: 1px solid var(--border); }
+    .who { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+    .who span { display: block; }
+    form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    form input { width: 5.5rem; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<header><h1>Backoffice</h1><a href="/">Back to the app</a></header>
+<input id="search" type="search" placeholder="Search by name or email" aria-label="Search users">
+<p id="note" class="muted"></p>
+<div id="error" class="error" role="alert" hidden></div>
+<ul id="users" hidden></ul>
+
+<script>
+  // clerk-js keeps the `__session` cookie fresh, which the server checks on every request
+  const PK = "{{PK}}";
+  const clerkReady = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    Object.assign(s, {
+      src: `https://${atob(PK.split("_")[2]).slice(0, -1)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`,
+      crossOrigin: "anonymous", onload: resolve, onerror: () => reject(new Error("Could not load sign-in")),
+    });
+    s.dataset.clerkPublishableKey = PK;
+    document.head.appendChild(s);
+  }).then(() => Clerk.load()).then(() => Clerk);
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props, ...children) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...children);
+    return e;
+  };
+
+  function showError(message) {
+    $("error").textContent = message || "";
+    $("error").hidden = !message;
+  }
+
+  async function api(path, init) {
+    await (await clerkReady).session?.getToken();
+    const res = await fetch(path, init);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Request failed (${res.status})`);
+    return res;
+  }
+
+  let latest = 0; // so a slow answer to an old search can't replace a newer one
+  async function load() {
+    const request = ++latest;
+    try {
+      const data = await (await api(`/api/admin/users?q=${encodeURIComponent($("search").value)}`)).json();
+      if (request !== latest) return;
+      $("users").replaceChildren(...data.users.map((u) => row(u, data.default)));
+      $("users").hidden = !data.users.length;
+      $("note").textContent = !data.users.length ? "No users found."
+        : `New users get ${data.default} minutes a day.` + (data.users.length >= 100 ? " Only the newest 100 are shown; search to find others." : "");
+      showError(null);
+    } catch (e) {
+      if (request === latest) showError(e.message);
+    }
+  }
+
+  function row(user, standard) {
+    const who = user.name || user.email || user.id;
+    const input = el("input", { type: "number", min: 0, max: 1440, step: 1, required: true, value: user.minutes, ariaLabel: `Minutes a day for ${who}` });
+    const save = el("button", { type: "submit", textContent: "Save", disabled: true });
+    const reset = el("button", { type: "button", textContent: "Use default", hidden: !user.custom });
+    const status = el("span", { className: "muted" });
+    status.setAttribute("role", "status");
+    const form = el("form", {}, input, "min / day", save, reset, status);
+
+    async function update(minutes) {
+      save.disabled = reset.disabled = true;
+      status.textContent = "";
+      showError(null);
+      try {
+        await api(`/api/admin/users/${user.id}/limit`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ minutes }),
+        });
+        user.minutes = minutes ?? standard;
+        reset.hidden = minutes === null;
+        input.value = user.minutes;
+        status.textContent = "Saved";
+      } catch (e) {
+        showError(e.message);
+        save.disabled = false;
+      }
+      reset.disabled = false;
+    }
+    input.oninput = () => { save.disabled = +input.value === user.minutes; status.textContent = ""; };
+    form.onsubmit = (e) => { e.preventDefault(); update(+input.value); };
+    reset.onclick = () => update(null);
+
+    return el("li", {},
+      el("div", { className: "who" },
+        el("span", { textContent: who }),
+        el("span", { className: "muted", textContent: `${user.name && user.email ? `${user.email} · ` : ""}${Math.round(user.used / 60)} min used today` })),
+      form);
+  }
+
+  let timer;
+  $("search").oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
+  load();
+</script>
+</body>
+</html>
