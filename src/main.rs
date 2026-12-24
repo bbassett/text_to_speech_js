@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     error::Error,
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -21,7 +22,10 @@ use std::{
 type BoxError = Box<dyn Error + Send + Sync>;
 
 struct App {
+    /// For the services the app itself talks to: Clerk, Kokoro and B2
     http: reqwest::Client,
+    /// For addresses users type in; refuses to connect to anything that isn't on the public internet
+    pages: reqwest::Client,
     kokoro_url: String,
     index_html: String,
     sign_in_html: String,
@@ -65,6 +69,7 @@ async fn main() -> Result<(), BoxError> {
 
     let app = Arc::new(App {
         http,
+        pages: page_client(is_public)?,
         kokoro_url: std::env::var("KOKORO_URL").unwrap_or("http://localhost:8880".into()),
         index_html: include_str!("index.html").replace("{{PK}}", &pk),
         sign_in_html: include_str!("sign-in.html").replace("{{PK}}", &pk),
@@ -438,12 +443,10 @@ async fn url_to_text(State(app): Shared, Json(req): Json<UrlRequest>) -> Respons
         Ok(u) if matches!(u.scheme(), "http" | "https") => u,
         _ => return error(StatusCode::BAD_REQUEST, "Invalid URL format"),
     };
-    // ponytail: signed-in users can make the server fetch any host, internal ones included;
-    // resolve and reject private IPs here if sign-ups ever open to strangers
-    let html = match fetch_page(&app.http, url.clone()).await {
+    let html = match fetch_page(&app.pages, url.clone(), is_public).await {
         Ok(html) => html,
         Err(e) => {
-            eprintln!("fetch {url}: {e}");
+            eprintln!("fetch {url}: {e:?}");
             return error(StatusCode::BAD_GATEWAY, "Failed to fetch that URL. Check it is valid and reachable.");
         }
     };
@@ -453,8 +456,82 @@ async fn url_to_text(State(app): Shared, Json(req): Json<UrlRequest>) -> Respons
     }
 }
 
-async fn fetch_page(http: &reqwest::Client, url: reqwest::Url) -> Result<String, BoxError> {
-    let mut res = http
+/// Whether an address is on the public internet, rather than this machine, its private network or a
+/// special-purpose range (cloud metadata, carrier NAT, multicast and so on).
+fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => !matches!(
+            ip.octets(),
+            [0 | 10 | 127, ..]
+                | [100, 64..=127, ..]
+                | [169, 254, ..]
+                | [172, 16..=31, ..]
+                | [192, 0, 0 | 2, _]
+                | [192, 88, 99, _]
+                | [192, 168, ..]
+                | [198, 18 | 19, ..]
+                | [198, 51, 100, _]
+                | [203, 0, 113, _]
+                | [224..=255, ..]
+        ),
+        // Only 2000::/3 is public. That leaves out loopback, link-local and private addresses, and the
+        // forms that wrap an IPv4 address (::ffff:0:0/96, 64:ff9b::/96); 6to4 and Teredo wrap one too
+        IpAddr::V6(ip) => match ip.segments() {
+            [0x2001, 0..=0x1ff | 0xdb8, ..] | [0x2002, ..] | [0x3fff, 0..=0xfff, ..] => false,
+            [first, ..] => first & 0xe000 == 0x2000,
+        },
+    }
+}
+
+type AllowIp = fn(IpAddr) -> bool;
+
+/// Looks names up as usual but only returns the allowed addresses. The connection is made to exactly
+/// these, so a name can't pass a check and then resolve to something else.
+struct GuardedDns(AllowIp);
+
+impl reqwest::dns::Resolve for GuardedDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let allow = self.0;
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| allow(a.ip())).collect();
+            if addrs.is_empty() {
+                return Err(format!("refused: {} has no public address", name.as_str()).into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Addresses written as numbers in a URL are never looked up, so `GuardedDns` doesn't see them.
+fn check_literal_ip(url: &reqwest::Url, allow: AllowIp) -> Result<(), BoxError> {
+    let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
+    match host.parse::<IpAddr>() {
+        Ok(ip) if !allow(ip) => Err(format!("refused: {ip} is not a public address").into()),
+        _ => Ok(()),
+    }
+}
+
+/// A client that only connects to allowed addresses, on the first request (with `fetch_page`) and on every redirect.
+fn page_client(allow: AllowIp) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .no_proxy() // a proxy would do the name lookup itself, past GuardedDns
+        .dns_resolver(Arc::new(GuardedDns(allow)))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() > 10 {
+                return attempt.error("too many redirects");
+            }
+            match check_literal_ip(attempt.url(), allow) {
+                Ok(()) => attempt.follow(),
+                Err(e) => attempt.error(e),
+            }
+        }))
+        .build()
+}
+
+async fn fetch_page(pages: &reqwest::Client, url: reqwest::Url, allow: AllowIp) -> Result<String, BoxError> {
+    check_literal_ip(&url, allow)?;
+    let mut res = pages
         .get(url)
         .header(header::USER_AGENT, USER_AGENT)
         .timeout(Duration::from_secs(10))
@@ -483,6 +560,96 @@ fn extract(html: &str, url: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn test_app(kokoro_url: String) -> App {
+        App {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            pages: page_client(is_public).unwrap(),
+            kokoro_url,
+            index_html: String::new(),
+            sign_in_html: String::new(),
+            keys: vec![],
+            b2: None,
+        }
+    }
+
+    /// Serves `router` on a free local port and returns the port
+    async fn serve(router: Router) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        port
+    }
+
+    #[test]
+    fn tells_public_addresses_from_internal_ones() {
+        for ip in ["1.1.1.1", "100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.0.1.1", "198.20.0.1", "223.255.255.255", "2606:4700::1111", "2001:4860:4860::8888"] {
+            assert!(is_public(ip.parse().unwrap()), "{ip} is public");
+        }
+        for ip in [
+            "0.0.0.0", "10.0.0.1", "100.64.0.1", "100.127.255.255", "127.0.0.1", "127.9.9.9", "169.254.169.254", "172.16.0.1", "172.31.255.255",
+            "192.0.0.1", "192.168.1.1", "198.18.0.1", "198.19.0.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+            "::", "::1", "::ffff:127.0.0.1", "::ffff:1.1.1.1", "::7f00:1", "64:ff9b::a00:1", "2002:7f00:1::", "2001:0:a00:1::", "2001:db8::1",
+            "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1",
+        ] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip} is not public");
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_to_fetch_internal_addresses() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        let port = serve(Router::new().fallback(move || async move {
+            counter.fetch_add(1, Ordering::SeqCst);
+            "secret"
+        }))
+        .await;
+        let app = Arc::new(test_app(String::new()));
+        // Every spelling of this machine, by number and by name
+        for host in ["127.0.0.1", "127.1", "2130706433", "0x7f000001", "0.0.0.0", "[::1]", "[::ffff:127.0.0.1]", "localhost", "LOCALHOST"] {
+            let url = format!("http://{host}:{port}/");
+            let e = fetch_page(&app.pages, url.parse().unwrap(), is_public).await.unwrap_err();
+            assert!(format!("{e:?}").contains("refused: "), "{url}: {e:?}");
+            let res = url_to_text(State(app.clone()), Json(UrlRequest { url })).await;
+            assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "the internal server was reached");
+    }
+
+    #[tokio::test]
+    async fn refuses_redirects_to_internal_addresses() {
+        // Stands in for a public site, so 127.0.0.1 is allowed here and the other internal addresses aren't
+        let allow: AllowIp = |ip| ip == IpAddr::from([127, 0, 0, 1]) || is_public(ip);
+        let port = serve(
+            Router::new()
+                .route("/page", get(|| async { "article" }))
+                .route("/ok", get(|| async { Redirect::temporary("/page") }))
+                .route("/metadata", get(|| async { Redirect::temporary("http://169.254.169.254/latest/meta-data/") }))
+                .route("/private", get(|| async { Redirect::temporary("http://10.0.0.1/") }))
+                .route("/v6", get(|| async { Redirect::temporary("http://[::1]/") }))
+                .route("/twice", get(|| async { Redirect::temporary("/private") }))
+                .route("/loop", get(|| async { Redirect::temporary("/loop") })),
+        )
+        .await;
+        let pages = page_client(allow).unwrap();
+        let fetch = |path: &str| fetch_page(&pages, format!("http://127.0.0.1:{port}{path}").parse().unwrap(), allow);
+        assert_eq!(fetch("/ok").await.unwrap(), "article", "ordinary redirects still work");
+        for path in ["/metadata", "/private", "/v6", "/twice"] {
+            let e = fetch(path).await.unwrap_err();
+            assert!(format!("{e:?}").contains("refused: "), "{path}: {e:?}");
+        }
+        assert!(format!("{:?}", fetch("/loop").await.unwrap_err()).contains("too many redirects"));
+
+        // A redirect to a name is looked up through the same guard
+        let port = serve(Router::new().fallback(move || async move { Redirect::temporary(&format!("http://localhost:{port}/page")) })).await;
+        let start = format!("http://127.0.0.1:{port}/");
+        // Real guard on the client; only the first request, to a number, is let through
+        let strict = page_client(is_public).unwrap();
+        let e = fetch_page(&strict, start.parse().unwrap(), allow).await.unwrap_err();
+        assert!(format!("{e:?}").contains("refused: localhost"), "{e:?}");
+    }
 
     #[test]
     fn decodes_frontend_api_from_publishable_key() {
@@ -499,15 +666,11 @@ mod tests {
         let ours = EncodingKey::from_rsa_pem(include_bytes!("../tests/keys/a.key")).unwrap();
         let other = EncodingKey::from_rsa_pem(include_bytes!("../tests/keys/b.key")).unwrap();
         let app = App {
-            http: reqwest::Client::new(),
-            kokoro_url: String::new(),
-            index_html: String::new(),
-            sign_in_html: String::new(),
             keys: vec![(
                 Some("kid1".into()),
                 DecodingKey::from_rsa_pem(include_bytes!("../tests/keys/a.pub")).unwrap(),
             )],
-            b2: None,
+            ..test_app(String::new())
         };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let token = |key: &EncodingKey, kid: &str, exp: u64| {
